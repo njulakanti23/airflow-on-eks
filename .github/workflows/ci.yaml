@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+env:
+  PYTHON_VERSION: "3.11"
+
+jobs:
+  lint-dags:
+    name: Lint DAGs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install lint tools
+        run: |
+          pip install ruff==0.9.0
+
+      - name: Ruff check
+        run: ruff check dags/
+
+  validate-helm:
+    name: Validate Helm chart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+
+      - name: Lint wrapper chart
+        run: |
+          helm repo add apache-airflow https://airflow.apache.org
+          helm repo update
+          helm dependency update helm/airflow-eks
+          helm lint helm/airflow-eks
+
+      - name: Template render (dry-run)
+        run: |
+          helm template airflow helm/airflow-eks \
+            -f helm/airflow-eks/values.yaml \
+            --set airflow.images.airflow.repository=123456789012.dkr.ecr.us-east-1.amazonaws.com/airflow-on-eks \
+            --set airflow.data.metadataConnection.host=localhost \
+            --set airflow.data.metadataConnection.pass=secret \
+            --set airflow.fernetKey=fernetkeyfernetkeyfernetkeyfernetkey12 \
+            > /dev/null
+
+  validate-terraform:
+    name: Validate Terraform
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.0
+
+      - name: Terraform fmt check
+        run: terraform fmt -check -recursive
+
+      - name: Terraform init
+        run: terraform init -backend=false
+
+      - name: Terraform validate
+        run: terraform validate
+
+  docker-build:
+    name: Build Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          push: false
+          tags: airflow-on-eks:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

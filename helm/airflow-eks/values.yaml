@@ -1,0 +1,167 @@
+# Production values for Airflow 3 on EKS.
+# Deploy: helm upgrade --install airflow ./helm/airflow-eks -f helm/airflow-eks/values.yaml -n airflow --create-namespace
+
+airflow:
+  airflowVersion: "3.2.2"
+  defaultAirflowTag: "3.2.2"
+  executor: KubernetesExecutor
+
+  postgresql:
+    enabled: false
+
+  redis:
+    enabled: false
+
+  data:
+    metadataConnection:
+      user: airflow
+      pass: ""
+      protocol: postgresql
+      host: ""
+      port: 5432
+      db: airflow
+      sslmode: require
+
+  images:
+    airflow:
+      repository: ""
+      tag: latest
+      pullPolicy: IfNotPresent
+
+  apiServer:
+    replicas: 2
+    resources:
+      requests:
+        cpu: 500m
+        memory: 1Gi
+      limits:
+        cpu: "1"
+        memory: 2Gi
+    service:
+      type: ClusterIP
+    startupProbe:
+      enabled: true
+    livenessProbe:
+      enabled: true
+    readinessProbe:
+      enabled: true
+    podDisruptionBudget:
+      enabled: true
+      config:
+        maxUnavailable: 1
+
+  scheduler:
+    replicas: 1
+    resources:
+      requests:
+        cpu: 500m
+        memory: 1Gi
+      limits:
+        cpu: "1"
+        memory: 2Gi
+    podDisruptionBudget:
+      enabled: true
+      config:
+        maxUnavailable: 1
+
+  dagProcessor:
+    enabled: true
+    replicas: 1
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: 500m
+        memory: 1Gi
+
+  triggerer:
+    enabled: true
+    replicas: 1
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: 500m
+        memory: 1Gi
+
+  workers:
+    replicas: 0
+
+  fernetKey: ""
+
+  config:
+    core:
+      load_examples: "False"
+      dags_are_paused_at_creation: "True"
+      auth_manager: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
+    kubernetes:
+      namespace: "{{ .Release.Namespace }}"
+      delete_worker_pods: "True"
+      delete_worker_pods_on_failure: "False"
+    logging:
+      remote_logging: "False"
+
+  serviceAccount:
+    create: true
+    name: airflow
+    annotations:
+      eks.amazonaws.com/role-arn: ""
+
+  rbac:
+    create: true
+
+  kubernetesPodTemplate:
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
+
+  ingress:
+    apiServer:
+      enabled: true
+      ingressClassName: alb
+      annotations:
+        alb.ingress.kubernetes.io/scheme: internet-facing
+        alb.ingress.kubernetes.io/target-type: ip
+        alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+        alb.ingress.kubernetes.io/ssl-redirect: "443"
+        alb.ingress.kubernetes.io/healthcheck-path: /api/v2/monitor/health
+      hosts:
+        - name: airflow.example.com
+          tls:
+            enabled: true
+            secretName: airflow-tls
+
+  dags:
+    persistence:
+      enabled: false
+    gitSync:
+      enabled: false
+
+  migrateDatabaseJob:
+    enabled: true
+    useHelmHooks: true
+
+  createUserJob:
+    useHelmHooks: true
+
+  statsd:
+    enabled: false
+
+  flower:
+    enabled: false
+
+  logs:
+    persistence:
+      enabled: true
+      size: 10Gi
+      storageClassName: gp3
+
+  securityContext:
+    runAsUser: 50000
+    fsGroup: 0

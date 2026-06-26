@@ -1,0 +1,18 @@
+project_name = "airflow-on-eks"
+aws_region   = "us-east-1"
+environment  = "dev"
+
+cluster_version     = "1.31"
+node_instance_types = ["m6i.large"]
+node_desired_size   = 2
+node_min_size       = 1
+node_max_size       = 5
+
+db_instance_class    = "db.t4g.medium"
+db_allocated_storage = 20
+
+tags = {
+  Project     = "airflow-on-eks"
+  Environment = "dev"
+  ManagedBy   = "terraform"
+}

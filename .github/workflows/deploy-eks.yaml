@@ -1,0 +1,111 @@
+name: Deploy to EKS
+
+on:
+  workflow_run:
+    workflows: ["Build and Push Image"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        required: true
+        default: dev
+        type: choice
+        options:
+          - dev
+          - prod
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  EKS_CLUSTER_NAME: airflow-on-eks-dev
+  HELM_RELEASE: airflow
+  HELM_NAMESPACE: airflow
+  ECR_REPOSITORY: airflow-on-eks
+
+jobs:
+  deploy:
+    name: Deploy Airflow to EKS
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    environment: ${{ inputs.environment || 'dev' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Update kubeconfig
+        run: |
+          aws eks update-kubeconfig \
+            --region "${{ env.AWS_REGION }}" \
+            --name "${{ env.EKS_CLUSTER_NAME }}"
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+
+      - name: Login to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Resolve image tag
+        id: image
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.sha }}"
+          else
+            TAG="${{ github.event.workflow_run.head_sha }}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "uri=${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Helm dependency update
+        run: |
+          helm repo add apache-airflow https://airflow.apache.org
+          helm repo update
+          helm dependency update helm/airflow-eks
+
+      - name: Deploy with Helm
+        env:
+          RDS_HOST: ${{ secrets.RDS_HOST }}
+          RDS_PASSWORD: ${{ secrets.RDS_PASSWORD }}
+          FERNET_KEY: ${{ secrets.AIRFLOW_FERNET_KEY }}
+          IRSA_ROLE_ARN: ${{ secrets.AIRFLOW_IRSA_ROLE_ARN }}
+          INGRESS_HOST: ${{ vars.AIRFLOW_INGRESS_HOST }}
+        run: |
+          VALUES_FILE="helm/airflow-eks/values.yaml"
+          if [ "${{ inputs.environment || 'dev' }}" = "dev" ]; then
+            VALUES_FILE="helm/airflow-eks/values-dev.yaml"
+          fi
+
+          helm upgrade --install "${{ env.HELM_RELEASE }}" helm/airflow-eks \
+            --namespace "${{ env.HELM_NAMESPACE }}" \
+            --create-namespace \
+            --atomic \
+            --timeout 15m \
+            -f helm/airflow-eks/values.yaml \
+            -f "${VALUES_FILE}" \
+            --set airflow.images.airflow.repository="${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}" \
+            --set airflow.images.airflow.tag="${{ steps.image.outputs.tag }}" \
+            --set airflow.data.metadataConnection.host="${RDS_HOST}" \
+            --set airflow.data.metadataConnection.pass="${RDS_PASSWORD}" \
+            --set airflow.fernetKey="${FERNET_KEY}" \
+            --set airflow.serviceAccount.annotations."eks\.amazonaws\.com/role-arn"="${IRSA_ROLE_ARN}" \
+            --set-string airflow.ingress.apiServer.hosts[0].name="${INGRESS_HOST:-airflow.example.com}"
+
+      - name: Verify deployment
+        run: |
+          kubectl rollout status deployment/${{ env.HELM_RELEASE }}-api-server \
+            -n "${{ env.HELM_NAMESPACE }}" --timeout=5m
+          kubectl rollout status deployment/${{ env.HELM_RELEASE }}-scheduler \
+            -n "${{ env.HELM_NAMESPACE }}" --timeout=5m
+          kubectl rollout status deployment/${{ env.HELM_RELEASE }}-dag-processor \
+            -n "${{ env.HELM_NAMESPACE }}" --timeout=5m

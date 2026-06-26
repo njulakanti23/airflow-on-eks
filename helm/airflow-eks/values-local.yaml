@@ -1,0 +1,13 @@
+# Local kind/minikube testing with bundled Postgres (NOT for EKS production)
+airflow:
+  postgresql:
+    enabled: true
+  executor: LocalExecutor
+  apiServer:
+    replicas: 1
+  ingress:
+    apiServer:
+      enabled: false
+  logs:
+    persistence:
+      enabled: false

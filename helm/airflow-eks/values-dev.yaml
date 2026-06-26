@@ -1,0 +1,23 @@
+# Dev/staging overrides — smaller footprint, internal ALB
+airflow:
+  apiServer:
+    replicas: 1
+  scheduler:
+    replicas: 1
+  ingress:
+    apiServer:
+      enabled: true
+      annotations:
+        alb.ingress.kubernetes.io/scheme: internal
+      hosts:
+        - name: airflow-dev.internal.example.com
+          tls:
+            enabled: false
+
+  logs:
+    persistence:
+      enabled: false
+
+  config:
+    core:
+      load_examples: "False"
