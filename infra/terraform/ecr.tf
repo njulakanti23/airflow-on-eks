@@ -1,6 +1,7 @@
 resource "aws_ecr_repository" "airflow" {
   name                 = var.project_name
   image_tag_mutability = var.ecr_image_tag_mutability
+  force_delete         = true
 
   image_scanning_configuration {
     scan_on_push = true

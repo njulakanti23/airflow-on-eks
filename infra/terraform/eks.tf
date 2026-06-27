@@ -56,8 +56,9 @@ module "eks" {
   tags = var.tags
 }
 
-# EBS CSI driver for persistent volumes (Airflow logs)
 module "ebs_csi_irsa" {
+  count = var.enable_ebs_csi_addon ? 1 : 0
+
   source  = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts-eks"
   version = "~> 5.0"
 
@@ -75,13 +76,28 @@ module "ebs_csi_irsa" {
 }
 
 resource "aws_eks_addon" "ebs_csi" {
-  cluster_name             = module.eks.cluster_name
-  addon_name               = "aws-ebs-csi-driver"
-  service_account_role_arn = module.ebs_csi_irsa.iam_role_arn
+  count = var.enable_ebs_csi_addon ? 1 : 0
+
+  cluster_name                = module.eks.cluster_name
+  addon_name                  = "aws-ebs-csi-driver"
+  service_account_role_arn    = module.ebs_csi_irsa[0].iam_role_arn
+  resolve_conflicts_on_create = "OVERWRITE"
+  resolve_conflicts_on_update = "OVERWRITE"
+
+  timeouts {
+    create = "40m"
+    update = "40m"
+  }
+
+  depends_on = [
+    module.eks,
+    module.ebs_csi_irsa,
+  ]
 }
 
-# gp3 StorageClass for Airflow PVCs
 resource "kubernetes_storage_class_v1" "gp3" {
+  count = var.enable_ebs_csi_addon ? 1 : 0
+
   metadata {
     name = "gp3"
   }

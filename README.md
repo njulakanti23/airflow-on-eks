@@ -91,20 +91,47 @@ docker compose --profile debug run --rm airflow-cli bash
 Terraform creates:
 
 - VPC with public/private subnets and NAT
-- EKS 1.31 cluster with managed node group
+- EKS 1.33 cluster with managed node group (avoid 1.31 — extended support pricing)
 - RDS PostgreSQL 16 (encrypted, in private subnets)
+- **AWS Secrets Manager** secrets (DB, Fernet, JWT) read by Airflow at runtime
+- IRSA on the Airflow service account for S3 logs + Secrets Manager access
 - ECR repository for the custom Airflow image
-- IRSA role for the Airflow service account (S3 log access)
-- S3 bucket for remote task logs
-- `gp3` StorageClass via EBS CSI driver
+- `gp3` StorageClass via EBS CSI driver (optional; set `enable_ebs_csi_addon = false` on Free Tier)
 
 ```bash
 cd infra/terraform
 cp terraform.tfvars.example terraform.tfvars
-# Edit terraform.tfvars for your account/region
+# Free Tier / new AWS account plan:
+# cp terraform.tfvars.free-tier.example terraform.tfvars
 
 terraform init
 terraform plan
+terraform apply
+```
+
+### Free Tier accounts
+
+AWS **Free Tier / new account plan** only allows Free-Tier-eligible instance types. The defaults in `terraform.tfvars.example` use `t3.small` and `db.t3.micro`; if apply fails with `FreeTierRestrictionError` or `not eligible for Free Tier`, use `terraform.tfvars.free-tier.example` instead (`t3.micro` nodes, `enable_ebs_csi_addon = false`).
+
+**Costs still apply:** EKS control plane (~$0.10/hr) and NAT gateway are not covered by EC2/RDS Free Tier.
+
+**Recovering from a failed apply** (failed node group, degraded EBS CSI addon):
+
+```bash
+cd infra/terraform
+
+# 1. Fix terraform.tfvars (Free Tier example above), then refresh state
+terraform refresh
+
+# 2. If a node group is stuck in CREATE_FAILED, delete it so Terraform can recreate
+aws eks delete-nodegroup \
+  --cluster-name airflow-on-eks-dev \
+  --nodegroup-name $(aws eks list-nodegroups --cluster-name airflow-on-eks-dev --query 'nodegroups[0]' --output text) \
+  --region us-east-1
+
+# 3. If EBS CSI addon exists but is DEGRADED and you disabled it in tfvars
+aws eks delete-addon --cluster-name airflow-on-eks-dev --addon-name aws-ebs-csi-driver --region us-east-1
+
 terraform apply
 ```
 
@@ -114,7 +141,8 @@ Save outputs — you will need them for Helm and GitHub secrets:
 terraform output -json | jq '{
   cluster: .cluster_name.value,
   ecr: .ecr_repository_url.value,
-  rds_host: .rds_endpoint.value,
+  secrets_prefix: .airflow_secrets_prefix.value,
+  backend_kwargs: .airflow_secrets_backend_kwargs.value,
   irsa: .airflow_irsa_role_arn.value,
   logs_bucket: .airflow_logs_bucket.value
 }'
@@ -169,19 +197,75 @@ This repo wraps the [official Apache Airflow Helm chart](https://airflow.apache.
 - Standalone `dagProcessor`
 - `KubernetesExecutor` (each task = one pod)
 - External RDS, no bundled Postgres/Redis
-- IRSA annotations on the service account
+- **Native Airflow `SecretsManagerBackend`** — no External Secrets Operator required
+- IRSA on the Airflow service account (reads Secrets Manager via boto3)
 - ALB Ingress for the API server
+
+### How secrets work
+
+Airflow is configured with the official [AWS Secrets Manager backend](https://airflow.apache.org/docs/apache-airflow-providers-amazon/stable/secrets-backends/aws-secrets-manager.html):
+
+```ini
+[secrets]
+backend = airflow.providers.amazon.aws.secrets.secrets_manager.SecretsManagerBackend
+backend_kwargs = {
+  "connections_prefix": "airflow-on-eks/dev/connections",
+  "variables_prefix": "airflow-on-eks/dev/variables",
+  "config_prefix": "airflow-on-eks/dev/config",
+  "region_name": "us-east-1"
+}
+```
+
+Sensitive config values point at keys in that prefix:
+
+| airflow.cfg | Secret Manager path |
+|-------------|---------------------|
+| `[database] sql_alchemy_conn_secret = sql_alchemy_conn` | `airflow-on-eks/dev/config/sql_alchemy_conn` |
+| `[core] fernet_key_secret = fernet_key` | `airflow-on-eks/dev/config/fernet_key` |
+| `[api_auth] jwt_secret_secret = jwt_secret` | `airflow-on-eks/dev/config/jwt_secret` |
+
+```
+Terraform → AWS Secrets Manager → Airflow SecretsManagerBackend (IRSA) → scheduler / api-server / workers
+```
+
+Deploy — **no passwords on the command line**:
 
 ```bash
 export ECR_REPOSITORY="$(terraform output -raw ecr_repository_url)"
 export IMAGE_TAG=latest
-export RDS_HOST="$(terraform output -raw rds_endpoint)"
-export RDS_PASSWORD="$(terraform output -raw rds_password)"
-export FERNET_KEY="$(openssl rand -base64 32)"
 export IRSA_ROLE_ARN="$(terraform output -raw airflow_irsa_role_arn)"
+export AIRFLOW_SECRETS_PREFIX="$(terraform output -raw airflow_secrets_prefix)"
+export AWS_REGION=us-east-1
 
 ./scripts/deploy-helm.sh
 ```
+
+Verify secrets exist in AWS:
+
+```bash
+export AIRFLOW_SECRETS_PREFIX="$(terraform output -raw airflow_secrets_prefix)"
+./scripts/verify-secrets.sh
+```
+
+### Add connections or variables
+
+Store a connection (JSON):
+
+```bash
+aws secretsmanager create-secret \
+  --name "airflow-on-eks/dev/connections/my_postgres" \
+  --secret-string '{"conn_type":"postgres","login":"user","password":"pass","host":"db.example.com","port":5432,"schema":"public"}'
+```
+
+Store a variable (plain string):
+
+```bash
+aws secretsmanager create-secret \
+  --name "airflow-on-eks/dev/variables/my_api_key" \
+  --secret-string "super-secret-value"
+```
+
+Airflow resolves `Connection.get('my_postgres')` and `Variable.get('my_api_key')` from Secrets Manager automatically.
 
 Verify:
 
@@ -213,9 +297,7 @@ Configure in **Settings → Secrets and variables → Actions**:
 | Name | Description |
 |------|-------------|
 | `AWS_ROLE_ARN` | IAM role ARN for OIDC (see below) |
-| `RDS_HOST` | RDS endpoint from Terraform |
-| `RDS_PASSWORD` | RDS password from Terraform |
-| `AIRFLOW_FERNET_KEY` | Fernet key (`openssl rand -base64 32`) |
+| `AIRFLOW_SECRETS_BACKEND_KWARGS` | Terraform `airflow_secrets_backend_kwargs` (JSON string) |
 | `AIRFLOW_IRSA_ROLE_ARN` | IRSA role ARN from Terraform |
 
 | Variable | Description |
@@ -271,13 +353,14 @@ Before going live:
 - [ ] Enable S3 remote logging (`AIRFLOW__LOGGING__REMOTE_LOGGING=True`)
 - [ ] Set up monitoring (Prometheus/StatsD, CloudWatch)
 - [ ] Configure git-sync or CI-driven DAG deploys instead of baking DAGs into images
-- [ ] Store secrets in AWS Secrets Manager / External Secrets Operator
 - [ ] Enable Terraform remote state (S3 + DynamoDB lock)
 - [ ] Review pod resource limits and cluster autoscaling
 
 ## Troubleshooting
 
-**Migration job fails** — Check RDS security group allows EKS nodes on port 5432. Verify `metadataConnection` host/sslmode.
+**Secrets Manager access denied** — Confirm the Airflow service account has IRSA annotation and IAM policy allows `secretsmanager:GetSecretValue` on `airflow-on-eks/dev/*`. Test from a pod: `aws secretsmanager get-secret-value --secret-id airflow-on-eks/dev/config/fernet_key`.
+
+**Migration job fails** — Ensure `airflow-on-eks/dev/config/sql_alchemy_conn` exists and the migration job pod uses the `airflow` service account with IRSA.
 
 **Task pods stuck pending** — KubernetesExecutor needs RBAC (`rbac.create: true`). Check scheduler logs and service account.
 

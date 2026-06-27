@@ -1,0 +1,11 @@
+apiVersion: v2
+name: spark-operator-eks
+description: Kubeflow Spark Operator on Amazon EKS (wrapper chart)
+type: application
+version: 0.1.0
+appVersion: "2.5.1"
+
+dependencies:
+  - name: spark-operator
+    version: "2.5.1"
+    repository: https://kubeflow.github.io/spark-operator

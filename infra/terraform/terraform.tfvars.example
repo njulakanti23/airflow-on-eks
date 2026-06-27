@@ -1,15 +1,19 @@
+# Default dev sizing (small, low cost). For AWS Free Tier accounts use terraform.tfvars.free-tier.example instead.
+
 project_name = "airflow-on-eks"
 aws_region   = "us-east-1"
 environment  = "dev"
 
-cluster_version     = "1.31"
-node_instance_types = ["m6i.large"]
-node_desired_size   = 2
+cluster_version     = "1.33"
+node_instance_types = ["t3.small"]
+node_desired_size   = 1
 node_min_size       = 1
-node_max_size       = 5
+node_max_size       = 2
 
-db_instance_class    = "db.t4g.medium"
+db_instance_class    = "db.t3.micro"
 db_allocated_storage = 20
+
+enable_ebs_csi_addon = true
 
 tags = {
   Project     = "airflow-on-eks"

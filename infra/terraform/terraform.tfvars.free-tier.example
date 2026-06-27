@@ -1,0 +1,28 @@
+# AWS Free Tier / new account plan — only Free-Tier-eligible instance types.
+# Copy: cp terraform.tfvars.free-tier.example terraform.tfvars
+#
+# Note: EKS control plane (~$0.10/hr) and NAT gateway still incur charges.
+# t3.micro nodes are very small; Airflow may be slow or OOM — fine for infra testing.
+
+project_name = "airflow-on-eks"
+aws_region   = "us-east-1"
+environment  = "dev"
+
+cluster_version     = "1.33"
+# t3.micro has a 4-pod ENI limit — too small for Airflow on EKS. Use t3.small (still Free Tier eligible).
+node_instance_types = ["t3.small"]
+node_desired_size   = 1
+node_min_size       = 1
+node_max_size       = 1
+
+db_instance_class    = "db.t3.micro"
+db_allocated_storage = 20
+
+# Skip EBS CSI on minimal Free Tier (use values-dev.yaml: logs.persistence.enabled=false)
+enable_ebs_csi_addon = false
+
+tags = {
+  Project     = "airflow-on-eks"
+  Environment = "dev"
+  ManagedBy   = "terraform"
+}

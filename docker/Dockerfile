@@ -3,6 +3,8 @@
 ARG AIRFLOW_VERSION=3.2.2
 FROM apache/airflow:${AIRFLOW_VERSION}
 
+ARG AIRFLOW_CONSTRAINTS_URL=https://raw.githubusercontent.com/apache/airflow/constraints-3.2.2/constraints-3.12.txt
+
 USER root
 
 RUN apt-get update \
@@ -16,7 +18,8 @@ RUN apt-get update \
 USER airflow
 
 COPY docker/requirements.txt /requirements.txt
-RUN pip install --no-cache-dir -r /requirements.txt
+RUN pip install --no-cache-dir -r /requirements.txt \
+    --constraint "${AIRFLOW_CONSTRAINTS_URL}"
 
 COPY --chown=airflow:root dags /opt/airflow/dags
 COPY --chown=airflow:root plugins /opt/airflow/plugins

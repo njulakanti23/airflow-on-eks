@@ -48,10 +48,8 @@ jobs:
         run: |
           helm template airflow helm/airflow-eks \
             -f helm/airflow-eks/values.yaml \
+            --set-json 'airflow.config.secrets.backend_kwargs={"connections_prefix":"airflow-on-eks/dev/connections","variables_prefix":"airflow-on-eks/dev/variables","config_prefix":"airflow-on-eks/dev/config","region_name":"us-east-1"}' \
             --set airflow.images.airflow.repository=123456789012.dkr.ecr.us-east-1.amazonaws.com/airflow-on-eks \
-            --set airflow.data.metadataConnection.host=localhost \
-            --set airflow.data.metadataConnection.pass=secret \
-            --set airflow.fernetKey=fernetkeyfernetkeyfernetkeyfernetkey12 \
             > /dev/null
 
   validate-terraform:

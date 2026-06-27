@@ -47,3 +47,29 @@ output "airflow_logs_bucket" {
 output "configure_kubectl" {
   value = "aws eks update-kubeconfig --region ${var.aws_region} --name ${module.eks.cluster_name}"
 }
+
+output "airflow_secrets_prefix" {
+  description = "AWS Secrets Manager path prefix for Airflow (config/connections/variables)"
+  value       = "${var.project_name}/${var.environment}"
+}
+
+output "airflow_secrets_backend_kwargs" {
+  description = "JSON backend_kwargs for Airflow SecretsManagerBackend (includes IRSA role_arn)"
+  value = jsonencode({
+    connections_prefix = "${var.project_name}/${var.environment}/connections"
+    variables_prefix = "${var.project_name}/${var.environment}/variables"
+    config_prefix    = "${var.project_name}/${var.environment}/config"
+    region_name      = var.aws_region
+    role_arn         = module.airflow_irsa.iam_role_arn
+  })
+}
+
+output "spark_irsa_role_arn" {
+  description = "IRSA role ARN for Spark driver/executor pods (spark-operator-spark service account)"
+  value       = module.spark_irsa.iam_role_arn
+}
+
+output "spark_data_bucket" {
+  description = "S3 bucket for Spark pipelines (warehouse, checkpoints, S3KeySensor paths)"
+  value       = aws_s3_bucket.spark_data.bucket
+}

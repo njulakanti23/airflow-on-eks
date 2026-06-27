@@ -1,0 +1,20 @@
+# t3.small nodes — minimal operator footprint.
+spark-operator:
+  controller:
+    workers: 5
+    resources:
+      requests:
+        cpu: 50m
+        memory: 192Mi
+      limits:
+        cpu: 300m
+        memory: 384Mi
+
+  webhook:
+    resources:
+      requests:
+        cpu: 50m
+        memory: 96Mi
+      limits:
+        cpu: 150m
+        memory: 192Mi

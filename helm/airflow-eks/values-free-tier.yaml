@@ -1,0 +1,105 @@
+# Single t3.small node — minimal requests; use port-forward instead of ALB ingress.
+airflow:
+  # Post-install migrate hook runs after deployments; init containers need longer wait
+  migrationsWaitTimeout: 600
+
+  migrateDatabaseJob:
+    # Run migrations before deployments start (avoids init wait / atomic rollback deadlock)
+    jobAnnotations:
+      helm.sh/hook: pre-install
+      helm.sh/hook-weight: "0"
+
+  apiServer:
+    replicas: 1
+    strategy:
+      type: Recreate
+    startupProbe:
+      failureThreshold: 30
+      periodSeconds: 10
+      timeoutSeconds: 20
+    resources:
+      requests:
+        cpu: 150m
+        memory: 320Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+
+  scheduler:
+    replicas: 1
+    logGroomerSidecar:
+      enabled: false
+    startupProbe:
+      failureThreshold: 30
+      periodSeconds: 10
+      timeoutSeconds: 60
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        cpu: 500m
+        memory: 1Gi
+
+  dagProcessor:
+    logGroomerSidecar:
+      enabled: false
+    livenessProbe:
+      failureThreshold: 10
+      periodSeconds: 60
+      timeoutSeconds: 60
+    resources:
+      requests:
+        cpu: 100m
+        memory: 384Mi
+      limits:
+        cpu: 300m
+        memory: 512Mi
+
+  triggerer:
+    enabled: true
+    logGroomerSidecar:
+      enabled: false
+    persistence:
+      enabled: false
+    livenessProbe:
+      failureThreshold: 10
+      periodSeconds: 60
+      timeoutSeconds: 60
+    resources:
+      requests:
+        cpu: 100m
+        memory: 384Mi
+      limits:
+        cpu: 300m
+        memory: 512Mi
+
+  kubernetesPodTemplate:
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+
+  ingress:
+    apiServer:
+      enabled: false
+
+  logs:
+    persistence:
+      enabled: false
+
+  createUserJob:
+    defaultUser:
+      username: admin
+      password: admin
+      role: Admin
+      email: admin@example.com
+      firstName: admin
+      lastName: user
+
+  config:
+    core:
+      load_examples: "False"

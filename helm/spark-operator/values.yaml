@@ -1,0 +1,41 @@
+# Wrapper values for spark-operator/spark-operator on EKS.
+# IRSA role ARN is injected at deploy time via scripts/deploy-spark-operator.sh.
+
+spark-operator:
+  spark:
+    # Namespaces must exist before install (created by Terraform).
+    jobNamespaces:
+      - spark
+      - airflow
+    serviceAccount:
+      create: true
+      annotations:
+        eks.amazonaws.com/role-arn: ""
+
+  controller:
+    uiService:
+      enable: true
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+
+  webhook:
+    enable: true
+    port: 9443
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 256Mi
+
+  prometheus:
+    metrics:
+      enable: true
+    podMonitor:
+      create: false

@@ -20,9 +20,13 @@
 #
 # Quick start:
 #   cp .env.example .env
+#   aws configure                    # credentials mounted into containers at ~/.aws
+#   ./scripts/create-test-secret.sh  # optional: test Secrets Manager DAG
+#   export AIRFLOW_SECRETS_ROLE_ARN=$(cd infra/terraform && terraform output -raw airflow_irsa_role_arn)
 #   docker compose build
-#   docker compose up
-#   open http://localhost:8080  (airflow / airflow)
+#
+# EKS: pods use IRSA (no access keys). backend_kwargs.role_arn = same IAM role as the service account.
+# Local: export AIRFLOW_SECRETS_ROLE_ARN after terraform apply; ~/.aws is only used to sts:AssumeRole that role.
 ---
 x-airflow-common:
   &airflow-common
@@ -45,9 +49,19 @@ x-airflow-common:
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
     AIRFLOW__CORE__EXECUTION_API_SERVER_URL: "http://airflow-apiserver:8080/execution/"
+    AIRFLOW__API__SECRET_KEY: ${AIRFLOW__API__SECRET_KEY}
     AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW__API_AUTH__JWT_SECRET:-airflow_jwt_secret}
     AIRFLOW__API_AUTH__JWT_ISSUER: ${AIRFLOW__API_AUTH__JWT_ISSUER:-airflow}
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    # Secrets Manager via IAM role (role_arn) — not long-lived access keys
+    AWS_DEFAULT_REGION: us-east-1
+    AIRFLOW__SECRETS__BACKEND: airflow.providers.amazon.aws.secrets.secrets_manager.SecretsManagerBackend
+    AIRFLOW__SECRETS__BACKEND_KWARG__CONNECTIONS_PREFIX: airflow-on-eks/dev/connections
+    AIRFLOW__SECRETS__BACKEND_KWARG__VARIABLES_PREFIX: airflow-on-eks/dev/variables
+    AIRFLOW__SECRETS__BACKEND_KWARG__CONFIG_PREFIX: airflow-on-eks/dev/config
+    AIRFLOW__SECRETS__BACKEND_KWARG__REGION_NAME: us-east-1
+    # Set after terraform apply — same IRSA role used on EKS (see header comments)
+    AIRFLOW__SECRETS__BACKEND_KWARG__ROLE_ARN: ${AIRFLOW_SECRETS_ROLE_ARN:-}
     _PIP_ADDITIONAL_REQUIREMENTS: ""
     AIRFLOW_CONFIG: "/opt/airflow/config/airflow.cfg"
   volumes:
@@ -55,6 +69,7 @@ x-airflow-common:
     - ${AIRFLOW_PROJ_DIR:-.}/logs:/opt/airflow/logs
     - ${AIRFLOW_PROJ_DIR:-.}/config:/opt/airflow/config
     - ${AIRFLOW_PROJ_DIR:-.}/plugins:/opt/airflow/plugins
+    - ${HOME}/.aws:/home/airflow/.aws:ro
   user: "${AIRFLOW_UID:-50000}:0"
   depends_on:
     &airflow-common-depends-on
@@ -193,8 +208,8 @@ services:
       <<: *airflow-common-env
       _AIRFLOW_DB_MIGRATE: "true"
       _AIRFLOW_WWW_USER_CREATE: "true"
-      _AIRFLOW_WWW_USER_USERNAME: $${_AIRFLOW_WWW_USER_USERNAME:-airflow}
-      _AIRFLOW_WWW_USER_PASSWORD: $${_AIRFLOW_WWW_USER_PASSWORD:-airflow}
+      _AIRFLOW_WWW_USER_USERNAME: ${_AIRFLOW_WWW_USER_USERNAME:-airflow}
+      _AIRFLOW_WWW_USER_PASSWORD: ${_AIRFLOW_WWW_USER_PASSWORD:-airflow}
       _PIP_ADDITIONAL_REQUIREMENTS: ""
     user: "0:0"
 

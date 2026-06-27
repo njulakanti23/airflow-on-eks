@@ -1,5 +1,9 @@
-# Production values for Airflow 3 on EKS.
-# Deploy: helm upgrade --install airflow ./helm/airflow-eks -f helm/airflow-eks/values.yaml -n airflow --create-namespace
+# Wrapper chart values — Airflow native SecretsManagerBackend (see README).
+secretsManager:
+  enabled: true
+  region: us-east-1
+  # Base prefix, e.g. airflow-on-eks/dev — set at deploy from Terraform output
+  secretPrefix: ""
 
 airflow:
   airflowVersion: "3.2.2"
@@ -12,6 +16,16 @@ airflow:
   redis:
     enabled: false
 
+  # Let SecretsManagerBackend resolve sql_alchemy_conn, fernet_key, jwt_secret from AWS.
+  # Without this, Helm injects k8s secrets pointing at the disabled in-cluster PostgreSQL.
+  enableBuiltInSecretEnvVars:
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: false
+    AIRFLOW_CONN_AIRFLOW_DB: false
+    AIRFLOW__CORE__FERNET_KEY: false
+    AIRFLOW__API_AUTH__JWT_SECRET: false
+
+  # Metadata DB password comes from SecretsManagerBackend (database.sql_alchemy_conn_secret).
+  # Do not set metadataSecretName or inline metadataConnection.pass.
   data:
     metadataConnection:
       user: airflow
@@ -26,10 +40,14 @@ airflow:
     airflow:
       repository: ""
       tag: latest
-      pullPolicy: IfNotPresent
+      pullPolicy: Always
 
   apiServer:
     replicas: 2
+    serviceAccount:
+      create: true
+      annotations:
+        eks.amazonaws.com/role-arn: ""
     resources:
       requests:
         cpu: 500m
@@ -39,12 +57,6 @@ airflow:
         memory: 2Gi
     service:
       type: ClusterIP
-    startupProbe:
-      enabled: true
-    livenessProbe:
-      enabled: true
-    readinessProbe:
-      enabled: true
     podDisruptionBudget:
       enabled: true
       config:
@@ -52,6 +64,10 @@ airflow:
 
   scheduler:
     replicas: 1
+    serviceAccount:
+      create: true
+      annotations:
+        eks.amazonaws.com/role-arn: ""
     resources:
       requests:
         cpu: 500m
@@ -67,6 +83,10 @@ airflow:
   dagProcessor:
     enabled: true
     replicas: 1
+    serviceAccount:
+      create: true
+      annotations:
+        eks.amazonaws.com/role-arn: ""
     resources:
       requests:
         cpu: 250m
@@ -78,6 +98,10 @@ airflow:
   triggerer:
     enabled: true
     replicas: 1
+    serviceAccount:
+      create: true
+      annotations:
+        eks.amazonaws.com/role-arn: ""
     resources:
       requests:
         cpu: 250m
@@ -88,14 +112,30 @@ airflow:
 
   workers:
     replicas: 0
-
-  fernetKey: ""
+    serviceAccount:
+      create: true
+      annotations:
+        eks.amazonaws.com/role-arn: ""
+    kubernetes:
+      serviceAccount:
+        create: true
+        annotations:
+          eks.amazonaws.com/role-arn: ""
 
   config:
+    secrets:
+      backend: airflow.providers.amazon.aws.secrets.secrets_manager.SecretsManagerBackend
+      # Overridden at deploy with --set-json (includes role_arn from IRSA — see scripts/deploy-helm.sh)
+      backend_kwargs: '{"connections_prefix":"airflow-on-eks/dev/connections","variables_prefix":"airflow-on-eks/dev/variables","config_prefix":"airflow-on-eks/dev/config","region_name":"us-east-1","role_arn":""}'
+    database:
+      sql_alchemy_conn_secret: sql_alchemy_conn
     core:
+      fernet_key_secret: fernet_key
       load_examples: "False"
       dags_are_paused_at_creation: "True"
       auth_manager: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
+    api_auth:
+      jwt_secret_secret: jwt_secret
     kubernetes:
       namespace: "{{ .Release.Namespace }}"
       delete_worker_pods: "True"
@@ -103,11 +143,20 @@ airflow:
     logging:
       remote_logging: "False"
 
-  serviceAccount:
-    create: true
-    name: airflow
-    annotations:
-      eks.amazonaws.com/role-arn: ""
+  migrateDatabaseJob:
+    enabled: true
+    useHelmHooks: true
+    serviceAccount:
+      create: true
+      annotations:
+        eks.amazonaws.com/role-arn: ""
+
+  createUserJob:
+    useHelmHooks: true
+    serviceAccount:
+      create: true
+      annotations:
+        eks.amazonaws.com/role-arn: ""
 
   rbac:
     create: true
@@ -143,13 +192,6 @@ airflow:
     gitSync:
       enabled: false
 
-  migrateDatabaseJob:
-    enabled: true
-    useHelmHooks: true
-
-  createUserJob:
-    useHelmHooks: true
-
   statsd:
     enabled: false
 
@@ -158,9 +200,7 @@ airflow:
 
   logs:
     persistence:
-      enabled: true
-      size: 10Gi
-      storageClassName: gp3
+      enabled: false
 
   securityContext:
     runAsUser: 50000

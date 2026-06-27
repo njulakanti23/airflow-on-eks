@@ -1,6 +1,6 @@
-# Pin provider versions for reproducible builds.
-apache-airflow-providers-amazon==9.8.0
-apache-airflow-providers-cncf-kubernetes==10.4.0
-apache-airflow-providers-fab==1.5.3
-apache-airflow-providers-postgres==6.1.0
-apache-airflow-providers-http==5.2.0
+# Extra providers for EKS (versions resolved by Airflow 3.2.2 constraints — do not pin old versions).
+# See: https://raw.githubusercontent.com/apache/airflow/constraints-3.2.2/constraints-3.12.txt
+apache-airflow-providers-amazon
+apache-airflow-providers-cncf-kubernetes
+apache-airflow-providers-postgres
+apache-airflow-providers-http

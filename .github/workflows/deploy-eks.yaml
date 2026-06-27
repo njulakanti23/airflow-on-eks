@@ -75,11 +75,9 @@ jobs:
 
       - name: Deploy with Helm
         env:
-          RDS_HOST: ${{ secrets.RDS_HOST }}
-          RDS_PASSWORD: ${{ secrets.RDS_PASSWORD }}
-          FERNET_KEY: ${{ secrets.AIRFLOW_FERNET_KEY }}
           IRSA_ROLE_ARN: ${{ secrets.AIRFLOW_IRSA_ROLE_ARN }}
           INGRESS_HOST: ${{ vars.AIRFLOW_INGRESS_HOST }}
+          SECRETS_BACKEND_KWARGS: ${{ secrets.AIRFLOW_SECRETS_BACKEND_KWARGS }}
         run: |
           VALUES_FILE="helm/airflow-eks/values.yaml"
           if [ "${{ inputs.environment || 'dev' }}" = "dev" ]; then
@@ -95,10 +93,8 @@ jobs:
             -f "${VALUES_FILE}" \
             --set airflow.images.airflow.repository="${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}" \
             --set airflow.images.airflow.tag="${{ steps.image.outputs.tag }}" \
-            --set airflow.data.metadataConnection.host="${RDS_HOST}" \
-            --set airflow.data.metadataConnection.pass="${RDS_PASSWORD}" \
-            --set airflow.fernetKey="${FERNET_KEY}" \
             --set airflow.serviceAccount.annotations."eks\.amazonaws\.com/role-arn"="${IRSA_ROLE_ARN}" \
+            --set-json "airflow.config.secrets.backend_kwargs=${SECRETS_BACKEND_KWARGS}" \
             --set-string airflow.ingress.apiServer.hosts[0].name="${INGRESS_HOST:-airflow.example.com}"
 
       - name: Verify deployment
